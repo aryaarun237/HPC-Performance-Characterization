@@ -1,0 +1,38 @@
+
+workload:
+  name: resnet50_cifar10
+  description: ResNet50 image classification using CIFAR-10
+  framework: pytorch
+  model: resnet50
+
+dataset:
+  name: cifar10
+  num_classes: 10
+  image_size: 32
+  channels: 3
+  train_samples: 50000
+  test_samples: 10000
+  data_dir: data/cifar10
+
+training:
+  batch_size: 128
+  epochs: 2
+  learning_rate: 0.01
+  optimizer: SGD
+  momentum: 0.9
+  weight_decay: 0.0005
+  num_workers: 2
+  checkpoint_dir: outputs/resnet50_cifar10
+  resume: false
+
+evaluation:
+  batch_size: 128
+
+metrics:
+  collect_training_time: true
+  collect_training_loss: true
+  collect_training_accuracy: true
+  collect_training_throughput: true
+  collect_evaluation_time: true
+  collect_test_accuracy: true
+  collect_inference_throughput: true
