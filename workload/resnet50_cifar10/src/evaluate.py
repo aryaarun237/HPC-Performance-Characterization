@@ -132,7 +132,12 @@ def evaluate(batch_size=128):
         ])
 
     print("\nEvaluation metrics saved to:", METRICS_PATH)
-
-
+    return {
+        "test_samples": total,
+        "test_loss": average_loss,
+        "test_accuracy_percent": accuracy,
+        "evaluation_time_seconds": evaluation_time,
+        "inference_images_per_second": throughput,
+    }
 if __name__ == "__main__":
     evaluate()
