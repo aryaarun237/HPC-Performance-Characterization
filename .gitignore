@@ -221,3 +221,28 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Python environments and cache
+.venv/
+__pycache__/
+*.py[cod]
+
+# CIFAR-10 dataset
+data/
+datasets/
+
+# Model checkpoints
+*.pth
+*.pt
+*.ckpt
+
+# Temporary outputs and logs
+*.log
+outputs/
+
+# Workload data and checkpoints
+data/
+datasets/
+*.pth
+*.pt
+*.ckpt
