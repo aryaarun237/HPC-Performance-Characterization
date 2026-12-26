@@ -246,3 +246,23 @@ datasets/
 *.pth
 *.pt
 *.ckpt
+
+# HPC profiling runtime artifacts
+results/
+profiling/application/adapters/darshan_io_test
+darshan_test_data.txt
+*.darshan
+*.nsys-rep
+*.sqlite
+*.prof
+*.trace.json
+*.pt.trace.json
+*.csv.tmp
+
+# Generated model and dataset artifacts
+outputs/
+data/
+datasets/
+*.pth
+*.pt
+*.ckpt
