@@ -246,3 +246,10 @@ datasets/
 *.pth
 *.pt
 *.ckpt
+
+
+# HPC profiling framework generated results
+results/
+# Temporary profiling backups
+profiling/application/*backup*
+profiling/application/*candidate*
