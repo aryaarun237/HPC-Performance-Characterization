@@ -246,3 +246,14 @@ datasets/
 *.pth
 *.pt
 *.ckpt
+
+# HPC experiment data and generated outputs
+data/
+outputs/
+logs/
+
+# Local HPC experiment scripts
+gpu_check.sbatch
+torch_gpu_test.sbatch
+workload/resnet50_cifar10/rudra_resnet_test.sbatch
+workload/resnet50_cifar10/configs/rudra_test.yaml
