@@ -1,20 +1,26 @@
 """
-Workload adapter for ResNet50 CIFAR-10.
-Provides a common interface for framework integration.
+ResNet50 CIFAR-10 adapter implementing the common framework interface.
 """
 
 import json
 import sys
+import uuid
+from datetime import datetime, timezone
 from pathlib import Path
+
+import yaml
 
 WORKLOAD_DIR = Path(__file__).resolve().parent
 PROJECT_ROOT = WORKLOAD_DIR.parents[1]
 
-# Make workload directory importable
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
 if str(WORKLOAD_DIR) not in sys.path:
     sys.path.insert(0, str(WORKLOAD_DIR))
 
-from run_workload import run_workload, load_config
+from framework.core.base_adapter import BaseAdapter
+from run_workload import run_workload
 
 RESULT_PATH = (
     PROJECT_ROOT
@@ -24,58 +30,54 @@ RESULT_PATH = (
 )
 
 
-class ResNet50CIFAR10Adapter:
+class ResNet50CIFAR10Adapter(BaseAdapter):
 
-    def __init__(self, config_path=None):
+    def __init__(self, config=None):
         self.config_path = (
-            Path(config_path).resolve()
-            if config_path
+            Path(config).resolve()
+            if config
             else WORKLOAD_DIR / "configs" / "workload.yaml"
         )
 
-    def validate(self):
-        """Validate configuration and required sections."""
+        self.experiment_id = str(uuid.uuid4())
+        self.start_time = None
+        self.execution_result = None
 
+        super().__init__({"config_path": str(self.config_path)})
+
+    def validate(self):
         if not self.config_path.exists():
             raise FileNotFoundError(self.config_path)
 
-        config = load_config(self.config_path)
+        with open(self.config_path, "r") as file:
+            config = yaml.safe_load(file)
 
-        required_sections = [
-            "workload",
-            "dataset",
-            "training",
-            "evaluation",
-        ]
-
-        for section in required_sections:
+        for section in ["workload", "dataset", "training", "evaluation"]:
             if section not in config:
-                raise ValueError(
-                    f"Missing configuration section: {section}"
-                )
+                raise ValueError(f"Missing configuration section: {section}")
 
+        self.workload_config = config
         return True
 
     def prepare(self):
-        """Prepare output directory."""
-
         RESULT_PATH.parent.mkdir(parents=True, exist_ok=True)
-
         return {"status": "prepared"}
 
-    def execute(self, resume=False):
-        """Execute training and evaluation."""
-
+    def execute(self):
         self.validate()
         self.prepare()
 
-        return run_workload(
-            config_path=self.config_path,
-            resume=resume,
+        self.start_time = datetime.now(timezone.utc).isoformat()
+
+        self.execution_result = run_workload(
+            config_path=self.config_path
         )
 
+        return self.execution_result
+
     def collect_results(self):
-        """Read unified workload results."""
+        if self.execution_result is not None:
+            return self.execution_result
 
         if not RESULT_PATH.exists():
             raise FileNotFoundError(
@@ -84,3 +86,21 @@ class ResNet50CIFAR10Adapter:
 
         with open(RESULT_PATH, "r") as file:
             return json.load(file)
+
+    def parse_results(self, raw_results):
+        end_time = datetime.now(timezone.utc).isoformat()
+
+        return {
+            "experiment_id": self.experiment_id,
+            "module": "workload",
+            "status": raw_results.get("status", "unknown"),
+            "start_time": self.start_time,
+            "end_time": end_time,
+            "metrics": {
+                "training": raw_results.get("training", {}),
+                "evaluation": raw_results.get("evaluation", {}),
+                "total_execution_time_seconds":
+                    raw_results.get("total_execution_time_seconds"),
+            },
+            "raw_output": str(RESULT_PATH),
+        }
