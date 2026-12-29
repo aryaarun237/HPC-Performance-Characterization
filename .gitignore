@@ -257,3 +257,9 @@ gpu_check.sbatch
 torch_gpu_test.sbatch
 workload/resnet50_cifar10/rudra_resnet_test.sbatch
 workload/resnet50_cifar10/configs/rudra_test.yaml
+
+# HPC profiling framework generated results
+results/
+# Temporary profiling backups
+profiling/application/*backup*
+profiling/application/*candidate*
