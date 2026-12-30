@@ -1,0 +1,4 @@
+# Project Python dependencies
+torch
+torchvision
+PyYAML

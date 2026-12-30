@@ -2,8 +2,12 @@
 """
 Workload-aware concurrent system monitoring.
 
-Collects system metrics from all registered adapters concurrently
-while an application workload executes.
+Runs all registered profiling adapters concurrently
+while a workload executes.
+
+Generates:
+- Individual JSON report for every profiling tool.
+- One unified JSON report.
 """
 
 import json
@@ -37,6 +41,7 @@ class SystemMonitor:
         return self.profiler.validate()
 
     def _collect_adapter(self, name, adapter, interval, count):
+
         started = time.monotonic()
         started_at = utc_now()
 
@@ -102,10 +107,12 @@ class SystemMonitor:
             }
 
             for future in as_completed(futures):
+
                 name = futures[future]
 
                 try:
                     cycle["tools"][name] = future.result()
+
                 except Exception as exc:
                     cycle["tools"][name] = {
                         "status": "failed",
@@ -142,23 +149,166 @@ class SystemMonitor:
             if self.stop_event.wait(0.1):
                 break
 
+    def _write_json(self, path, data):
+
+        path = Path(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+
+        with path.open("w", encoding="utf-8") as file:
+            json.dump(data, file, indent=4, default=str)
+
+    def _generate_reports(
+        self,
+        run_directory,
+        run_id,
+        workload,
+        interval,
+        count
+    ):
+
+        tool_names = list(self.profiler.adapters.keys())
+
+        individual_reports = {}
+        successful_runs = 0
+        failed_runs = 0
+
+        for tool_name in tool_names:
+
+            tool_samples = []
+
+            for cycle in self.samples:
+
+                tool_result = cycle["tools"].get(
+                    tool_name,
+                    {
+                        "status": "failed",
+                        "error": "No result recorded"
+                    }
+                )
+
+                record = {
+                    "cycle_number": cycle["cycle_number"],
+                    "cycle_started_at": cycle["started_at"],
+                    "cycle_finished_at": cycle["finished_at"],
+                    "overlaps_workload": cycle.get(
+                        "overlaps_workload", False
+                    ),
+                    "measurement_scope": cycle.get(
+                        "measurement_scope",
+                        "unknown"
+                    ),
+                    "result": tool_result
+                }
+
+                tool_samples.append(record)
+
+                if tool_result.get("status") == "success":
+                    successful_runs += 1
+                else:
+                    failed_runs += 1
+
+            tool_success = sum(
+                1 for item in tool_samples
+                if item["result"].get("status") == "success"
+            )
+
+            tool_status = (
+                "success"
+                if tool_success == len(tool_samples)
+                and tool_success > 0
+                else "partial_success"
+                if tool_success > 0
+                else "failed"
+            )
+
+            report = {
+                "run_id": run_id,
+                "tool": tool_name,
+                "status": tool_status,
+                "workload": workload,
+                "number_of_cycles": len(tool_samples),
+                "successful_collections": tool_success,
+                "failed_collections": (
+                    len(tool_samples) - tool_success
+                ),
+                "requested_interval_seconds": interval,
+                "requested_samples_per_tool": count,
+                "samples": tool_samples
+            }
+
+            report_path = (
+                run_directory
+                / tool_name
+                / f"{tool_name}_results.json"
+            )
+
+            self._write_json(report_path, report)
+
+            individual_reports[tool_name] = str(report_path)
+
+        unified_report = {
+            "component": "HPC Performance Characterization Framework",
+            "run_id": run_id,
+            "generated_at": utc_now(),
+            "workload": workload,
+            "monitoring": {
+                "collection_method": "concurrent",
+                "number_of_collection_cycles": len(self.samples),
+                "successful_tool_runs": successful_runs,
+                "failed_tool_runs": failed_runs,
+                "total_tool_runs": (
+                    successful_runs + failed_runs
+                ),
+                "errors": self.errors
+            },
+            "individual_reports": individual_reports,
+            "tool_results": {
+                name: [
+                    cycle["tools"].get(name, {
+                        "status": "failed",
+                        "error": "No result recorded"
+                    })
+                    for cycle in self.samples
+                ]
+                for name in tool_names
+            }
+        }
+
+        self._write_json(
+            run_directory / "unified_report.json",
+            unified_report
+        )
+
+        return {
+            "report_directory": str(run_directory),
+            "individual_reports": individual_reports,
+            "unified_report": str(
+                run_directory / "unified_report.json"
+            ),
+            "successful_tool_runs": successful_runs,
+            "failed_tool_runs": failed_runs
+        }
+
     def run(
         self,
         command,
         interval=1,
         count=2,
         timeout=None,
-        output_file="outputs/system_profiling/workload_monitor.json"
+        output_file="outputs/system_profiling/workload_monitor.json",
+        run_name="workload"
     ):
 
         if not isinstance(command, (list, tuple)) or not command:
-            raise ValueError("command must be a non-empty list or tuple.")
+            raise ValueError(
+                "command must be a non-empty list or tuple."
+            )
 
         if not isinstance(interval, int) or interval <= 0:
-            raise ValueError("interval must be a positive integer.")
+            raise ValueError("interval must be positive.")
 
         if not isinstance(count, int) or count <= 0:
-            raise ValueError("count must be a positive integer.")
+            raise ValueError("count must be positive.")
 
         if timeout is not None and timeout <= 0:
             raise ValueError("timeout must be positive.")
@@ -183,6 +333,7 @@ class SystemMonitor:
         workload_end_mono = None
 
         try:
+
             self.monitor_thread = threading.Thread(
                 target=self._monitor_loop,
                 args=(interval, count),
@@ -207,6 +358,7 @@ class SystemMonitor:
                 )
 
             except subprocess.TimeoutExpired:
+
                 process.kill()
                 stdout, stderr = process.communicate()
 
@@ -218,7 +370,8 @@ class SystemMonitor:
             workload_end = utc_now()
 
             execution_time = round(
-                workload_end_mono - workload_start_mono, 4
+                workload_end_mono - workload_start_mono,
+                4
             )
 
             return_code = process.returncode
@@ -229,6 +382,7 @@ class SystemMonitor:
                 )
 
         except Exception as exc:
+
             workload_error = str(exc)
 
             if process is not None and process.poll() is None:
@@ -240,13 +394,15 @@ class SystemMonitor:
 
             if workload_start_mono is not None:
                 execution_time = round(
-                    workload_end_mono - workload_start_mono, 4
+                    workload_end_mono - workload_start_mono,
+                    4
                 )
 
             if process is not None:
                 return_code = process.returncode
 
         finally:
+
             self.stop_event.set()
 
             if self.monitor_thread is not None:
@@ -254,7 +410,7 @@ class SystemMonitor:
 
             self.running = False
 
-        # Identify collection cycles that overlap the workload.
+        # Mark collection cycles that overlap workload execution.
         for sample in self.samples:
 
             start = sample.pop("_start_monotonic")
@@ -268,11 +424,28 @@ class SystemMonitor:
             )
 
             sample["overlaps_workload"] = overlaps
+
             sample["measurement_scope"] = (
                 "workload" if overlaps else "outside_workload"
             )
 
-        successful = sum(
+        workload = {
+            "command": list(command),
+            "start_time": workload_start,
+            "end_time": workload_end,
+            "execution_time_seconds": execution_time,
+            "return_code": return_code,
+            "status": (
+                "completed"
+                if workload_error is None and return_code == 0
+                else "failed"
+            ),
+            "error": workload_error,
+            "stdout": stdout,
+            "stderr": stderr
+        }
+
+        successful_cycles = sum(
             1 for sample in self.samples
             if any(
                 tool.get("status") == "success"
@@ -282,32 +455,44 @@ class SystemMonitor:
 
         monitoring_status = (
             "success"
-            if successful == len(self.samples) and successful > 0
+            if successful_cycles == len(self.samples)
+            and successful_cycles > 0
             else "partial_success"
-            if successful > 0
+            if successful_cycles > 0
             else "failed"
+        )
+
+        # Create unique report directory.
+        timestamp = datetime.now(
+            timezone.utc
+        ).strftime("%Y%m%d_%H%M%S")
+
+        run_id = f"{run_name}_run_{timestamp}"
+
+        run_directory = (
+            Path("outputs")
+            / "system_profiling"
+            / run_id
+        )
+
+        run_directory.mkdir(
+            parents=True,
+            exist_ok=False
+        )
+
+        report_info = self._generate_reports(
+            run_directory,
+            run_id,
+            workload,
+            interval,
+            count
         )
 
         result = {
             "component": "System Monitor",
             "timestamp": utc_now(),
-
-            "workload": {
-                "command": list(command),
-                "start_time": workload_start,
-                "end_time": workload_end,
-                "execution_time_seconds": execution_time,
-                "return_code": return_code,
-                "status": (
-                    "completed"
-                    if workload_error is None and return_code == 0
-                    else "failed"
-                ),
-                "error": workload_error,
-                "stdout": stdout,
-                "stderr": stderr
-            },
-
+            "run_id": run_id,
+            "workload": workload,
             "monitoring": {
                 "status": monitoring_status,
                 "collection_method": "concurrent",
@@ -315,21 +500,38 @@ class SystemMonitor:
                 "requested_samples_per_tool": count,
                 "number_of_collection_cycles": len(self.samples),
                 "samples": self.samples,
-                "errors": self.errors
-            }
+                "errors": self.errors,
+                "successful_tool_runs": report_info[
+                    "successful_tool_runs"
+                ],
+                "failed_tool_runs": report_info[
+                    "failed_tool_runs"
+                ]
+            },
+            "report_directory": report_info["report_directory"],
+            "individual_reports": report_info["individual_reports"],
+            "unified_report": report_info["unified_report"]
         }
 
-        path = Path(output_file)
-        path.parent.mkdir(parents=True, exist_ok=True)
+        # Also preserve the requested top-level monitor report.
+        self._write_json(output_file, result)
 
-        with path.open("w", encoding="utf-8") as file:
-            json.dump(result, file, indent=4)
+        print("\nProfiling reports generated.")
+        print("Run ID:", run_id)
+        print("Report directory:", run_directory)
+
+        for name, path in report_info["individual_reports"].items():
+            print(f"{name}: {path}")
+
+        print("Unified report:", report_info["unified_report"])
 
         return result
 
     def collect_results(self):
 
         if not self.samples:
-            raise RuntimeError("No monitoring samples available.")
+            raise RuntimeError(
+                "No monitoring samples available."
+            )
 
         return self.samples
