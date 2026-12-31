@@ -118,12 +118,141 @@ def discover_gpu():
     }
 
 
+
+def discover_slurm_allocation():
+    """Collect resources allocated to the current Slurm job."""
+
+    job_id = os.environ.get("SLURM_JOB_ID")
+
+    if not job_id:
+        return {
+            "inside_slurm_job": False,
+            "job_id": None,
+            "job_name": None,
+            "partition": None,
+            "node_list": None,
+            "allocated_cpus": None,
+            "cpus_per_task": None,
+            "allocated_gpus": None,
+            "memory_limit": None,
+            "account": None,
+            "qos": None,
+        }
+
+    allocation = {
+        "inside_slurm_job": True,
+        "job_id": job_id,
+        "job_name": os.environ.get("SLURM_JOB_NAME"),
+        "partition": os.environ.get("SLURM_JOB_PARTITION"),
+        "node_list": os.environ.get("SLURM_JOB_NODELIST"),
+        "allocated_cpus": None,
+        "cpus_per_task": None,
+        "allocated_gpus": None,
+        "memory_limit": None,
+        "account": os.environ.get("SLURM_JOB_ACCOUNT"),
+        "qos": os.environ.get("SLURM_JOB_QOS"),
+    }
+
+    # CPU allocation
+    cpus = os.environ.get("SLURM_CPUS_ON_NODE")
+
+    if cpus:
+        try:
+            allocation["allocated_cpus"] = int(cpus)
+        except ValueError:
+            pass
+
+    cpus_per_task = os.environ.get("SLURM_CPUS_PER_TASK")
+
+    if cpus_per_task:
+        try:
+            allocation["cpus_per_task"] = int(cpus_per_task)
+        except ValueError:
+            pass
+
+    # GPU allocation
+    gpu_count = os.environ.get("SLURM_GPUS_ON_NODE")
+
+    if gpu_count:
+        try:
+            allocation["allocated_gpus"] = int(gpu_count)
+        except ValueError:
+            allocation["allocated_gpus"] = gpu_count
+
+    else:
+        gpu_devices = os.environ.get("CUDA_VISIBLE_DEVICES")
+
+        if gpu_devices and gpu_devices not in ["NoDevFiles", ""]:
+            allocation["allocated_gpus"] = len(
+                [device for device in gpu_devices.split(",") if device]
+            )
+
+    # Memory limit (Slurm environment variable, if available)
+    allocation["memory_limit"] = (
+        os.environ.get("SLURM_MEM_PER_NODE")
+        or os.environ.get("SLURM_MEM_PER_CPU")
+    )
+
+    # Query Slurm for additional allocation information
+    output = run_command([
+        "scontrol",
+        "show",
+        "job",
+        job_id
+    ])
+
+    if output:
+        for field in output.split():
+
+            if field.startswith("NumCPUs="):
+                try:
+                    allocation["allocated_cpus"] = int(
+                        field.split("=", 1)[1]
+                    )
+                except ValueError:
+                    pass
+
+            elif field.startswith("CPUs/Task="):
+                try:
+                    allocation["cpus_per_task"] = int(
+                        field.split("=", 1)[1]
+                    )
+                except ValueError:
+                    pass
+
+            elif field.startswith("ReqTRES="):
+                tres = field.split("=", 1)[1]
+
+                for item in tres.split(","):
+                    if item.startswith("gres/gpu="):
+                        try:
+                            allocation["allocated_gpus"] = int(
+                                item.split("=", 1)[1]
+                            )
+                        except ValueError:
+                            pass
+
+            elif field.startswith("MinMemoryCPU="):
+                allocation["memory_limit"] = (
+                    field.split("=", 1)[1]
+                )
+
+            elif field.startswith("Account="):
+                allocation["account"] = field.split("=", 1)[1]
+
+            elif field.startswith("QOS="):
+                allocation["qos"] = field.split("=", 1)[1]
+
+    return allocation
+
+
 def discover_hpc_environment():
-    """Discover Slurm and MPI availability."""
+    """Discover Slurm, MPI and current job allocation."""
 
     return {
         "slurm_available": bool(shutil.which("sinfo")),
         "slurm_job_id": os.environ.get("SLURM_JOB_ID"),
+        "slurm_allocation": discover_slurm_allocation(),
         "mpi_available": bool(
             shutil.which("mpirun") or shutil.which("mpiexec")
         ),
@@ -131,6 +260,7 @@ def discover_hpc_environment():
             shutil.which("mpirun") or shutil.which("mpiexec")
         ),
     }
+
 
 
 def discover_performance_tools():
