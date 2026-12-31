@@ -4,6 +4,7 @@ Characterization Framework.
 """
 
 from pathlib import Path
+import math
 import yaml
 
 
@@ -18,25 +19,24 @@ class ConfigManager:
     ]
 
     def __init__(self, config_path):
-        self.config_path = Path(config_path)
+        self.config_path = Path(config_path).expanduser()
         self.config = None
 
     def load_config(self):
         """Load configuration from a YAML file."""
 
-        if not self.config_path.exists():
+        if not self.config_path.is_file():
             raise FileNotFoundError(
                 f"Configuration file not found: {self.config_path}"
             )
 
         try:
-            with open(self.config_path, "r") as file:
+            with self.config_path.open("r") as file:
                 self.config = yaml.safe_load(file)
-
         except yaml.YAMLError as error:
             raise ValueError(
                 f"Invalid YAML configuration: {error}"
-            )
+            ) from error
 
         if not isinstance(self.config, dict):
             raise ValueError(
@@ -55,42 +55,43 @@ class ConfigManager:
 
         for section in self.REQUIRED_SECTIONS:
             if section not in self.config:
+                errors.append(f"Missing required section: {section}")
+            elif not isinstance(self.config[section], dict):
                 errors.append(
-                    f"Missing required section: {section}"
+                    f"Configuration section '{section}' must be a dictionary."
                 )
 
         if errors:
             raise ValueError("\n".join(errors))
 
-        # Validate workload information
-        if not self.config["workload"].get("name"):
-            errors.append("Workload name is missing.")
-
-        # Validate training settings
+        workload = self.config["workload"]
         training = self.config["training"]
-
-        for key in ["epochs", "batch_size", "learning_rate"]:
-            if key not in training:
-                errors.append(
-                    f"Missing training setting: {key}"
-                )
-
-        if "epochs" in training and training["epochs"] <= 0:
-            errors.append("Training epochs must be positive.")
-
-        if "batch_size" in training and training["batch_size"] <= 0:
-            errors.append("Training batch size must be positive.")
-
-        if "learning_rate" in training and training["learning_rate"] <= 0:
-            errors.append("Learning rate must be positive.")
-
-        # Validate evaluation settings
         evaluation = self.config["evaluation"]
 
-        if "batch_size" not in evaluation:
-            errors.append("Evaluation batch size is missing.")
-        elif evaluation["batch_size"] <= 0:
-            errors.append("Evaluation batch size must be positive.")
+        if not isinstance(workload.get("name"), str) or not workload["name"].strip():
+            errors.append("Workload name must be a non-empty string.")
+
+        for key in ["epochs", "batch_size"]:
+            value = training.get(key)
+            if type(value) is not int or value <= 0:
+                errors.append(
+                    f"Training {key} must be a positive integer."
+                )
+
+        learning_rate = training.get("learning_rate")
+        if (
+            isinstance(learning_rate, bool)
+            or not isinstance(learning_rate, (int, float))
+            or not math.isfinite(learning_rate)
+            or learning_rate <= 0
+        ):
+            errors.append("Learning rate must be a positive finite number.")
+
+        eval_batch_size = evaluation.get("batch_size")
+        if type(eval_batch_size) is not int or eval_batch_size <= 0:
+            errors.append(
+                "Evaluation batch size must be a positive integer."
+            )
 
         if errors:
             raise ValueError("\n".join(errors))
